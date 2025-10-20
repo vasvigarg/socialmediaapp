@@ -1,16 +1,17 @@
 package com.example.socialmedia.service.impl;
 
 import com.example.socialmedia.dto.PostCreationDto;
+import com.example.socialmedia.mapper.DtoMapper;
 import com.example.socialmedia.model.mongodb.Post;
-import com.example.socialmedia.model.mongodb.Post.PostMetadata;
 import com.example.socialmedia.repository.mongodb.PostRepository;
 import com.example.socialmedia.service.PostService;
 import com.example.socialmedia.service.UserService;
+import com.example.socialmedia.service.CacheInvalidationService;
+import com.example.socialmedia.util.InputSanitizer;
 import com.example.socialmedia.exception.ResourceNotFoundException;
 import org.springframework.stereotype.Service;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import java.time.Instant;
 import java.util.Optional;
 
 @Service
@@ -20,34 +21,41 @@ public class PostServiceImpl implements PostService {
 
     private final PostRepository postRepository;
     private final UserService userService;
+    private final InputSanitizer sanitizer;
+    private final CacheInvalidationService cacheInvalidationService;
 
-    public PostServiceImpl(PostRepository postRepository, UserService userService) {
+    public PostServiceImpl(PostRepository postRepository,
+                           UserService userService,
+                           InputSanitizer sanitizer,
+                           CacheInvalidationService cacheInvalidationService) {
         this.postRepository = postRepository;
         this.userService = userService;
+        this.sanitizer = sanitizer;
+        this.cacheInvalidationService = cacheInvalidationService;
     }
 
     @Override
     public Post createPost(PostCreationDto postDto) {
-
         userService.findUserById(postDto.getUserId());
 
-        Post post = new Post();
-        post.setUserId(postDto.getUserId());
-        post.setContent(postDto.getContent());
-        post.setImages(postDto.getImages());
-        post.setTimestamp(Instant.now());
+        Post post = DtoMapper.toPost(postDto);
 
-        PostMetadata metadata = new PostMetadata();
+        post.setContent(sanitizer.sanitize(postDto.getContent()));
         if (postDto.getLocation() != null) {
-            metadata.setLocation(postDto.getLocation());
+            post.setLocation(sanitizer.sanitize(postDto.getLocation()));
         }
-        if (postDto.getTags() != null && !postDto.getTags().isEmpty()) {
-            metadata.setTags(postDto.getTags());
+        if (postDto.getTags() != null) {
+            post.setTags(postDto.getTags().stream()
+                    .map(sanitizer::sanitize)
+                    .toList());
         }
-        post.setMetadata(metadata);
 
         log.info("Creating new post for user: {}", postDto.getUserId());
-        return postRepository.save(post);
+        Post savedPost = postRepository.save(post);
+
+        cacheInvalidationService.invalidateFollowerFeeds(postDto.getUserId());
+
+        return savedPost;
     }
 
     @Override
@@ -60,41 +68,39 @@ public class PostServiceImpl implements PostService {
     public Post updatePost(String id, PostCreationDto postDto) throws ResourceNotFoundException {
         Post existingPost = findPostById(id);
 
-        existingPost.setContent(postDto.getContent());
-
-        PostMetadata metadata = existingPost.getMetadata() != null
-                ? existingPost.getMetadata()
-                : new PostMetadata();
+        existingPost.setContent(sanitizer.sanitize(postDto.getContent()));
         if (postDto.getLocation() != null) {
-            metadata.setLocation(postDto.getLocation());
+            existingPost.setLocation(sanitizer.sanitize(postDto.getLocation()));
         }
-        if (postDto.getTags() != null && !postDto.getTags().isEmpty()) {
-            metadata.setTags(postDto.getTags());
+        if (postDto.getTags() != null) {
+            existingPost.setTags(postDto.getTags().stream()
+                    .map(sanitizer::sanitize)
+                    .toList());
         }
-        existingPost.setMetadata(metadata);
 
         log.info("Updating post with ID: {}", id);
-        return postRepository.save(existingPost);
-    }
+        Post updatedPost = postRepository.save(existingPost);
 
+        cacheInvalidationService.invalidateFollowerFeeds(existingPost.getUserId());
+
+        return updatedPost;
+    }
 
     @Override
     public boolean deletePost(String id) throws ResourceNotFoundException {
-
-        Optional<Post> post = postRepository.findById(id);
-        if (post.isEmpty()) {
+        Optional<Post> postOpt = postRepository.findById(id);
+        if (postOpt.isEmpty()) {
             throw new ResourceNotFoundException("Post not found with ID: " + id);
         }
 
+        Post post = postOpt.get();
         log.warn("Deleting post with ID: {}", id);
         postRepository.deleteById(id);
 
+        cacheInvalidationService.invalidateFollowerFeeds(post.getUserId());
+
         return true;
     }
-
-    // ----------------------------------------------------
-    // ELIMINATED TOCTOU using Atomic Check and Atomic Write
-    // ----------------------------------------------------
 
     @Override
     public void incrementLikeCount(String postId) throws ResourceNotFoundException {
@@ -136,5 +142,3 @@ public class PostServiceImpl implements PostService {
         log.debug("Decremented comment count for post ID: {}", postId);
     }
 }
-
-

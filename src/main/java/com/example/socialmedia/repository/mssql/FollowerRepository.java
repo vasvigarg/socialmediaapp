@@ -19,4 +19,6 @@ public interface FollowerRepository extends JpaRepository<Follower, Long> {
     int deleteByFollowerIdAndFolloweeId(Long followerId, Long followeeId);
 
     List<Follower> findAllByFollowerId(Long followerId);
+
+    List<Follower> findAllByFolloweeId(Long followeeId);
 }

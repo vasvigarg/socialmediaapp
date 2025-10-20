@@ -1,6 +1,8 @@
 package com.example.socialmedia.repository.mongodb;
 
 import com.example.socialmedia.model.mongodb.Post;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.mongodb.repository.MongoRepository;
 import org.springframework.data.mongodb.repository.Query;
 import org.springframework.data.mongodb.repository.Update;
@@ -11,7 +13,7 @@ import java.util.List;
 @Repository
 public interface PostRepository extends MongoRepository<Post, String> {
 
-    List<Post> findByUserIdInOrderByTimestampDesc(List<Long> userIds);
+    Page<Post> findByUserIdIn(List<Long> userIds, Pageable pageable);
 
     @Query("{ '_id': ?0 }")
     @Update("{ '$inc': { 'likeCount': 1 } }")

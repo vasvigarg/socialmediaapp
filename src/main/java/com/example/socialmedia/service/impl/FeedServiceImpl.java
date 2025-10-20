@@ -11,6 +11,10 @@ import com.example.socialmedia.service.FeedService;
 import com.example.socialmedia.service.RedisCacheService;
 import com.example.socialmedia.service.UserService;
 import com.example.socialmedia.exception.ResourceNotFoundException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.slf4j.Logger;
@@ -28,6 +32,7 @@ public class FeedServiceImpl implements FeedService {
     private static final Logger log = LoggerFactory.getLogger(FeedServiceImpl.class);
     private static final String FEED_CACHE_KEY_PREFIX = "user:feed:";
     private static final Duration FEED_TTL = Duration.ofMinutes(5);
+    private static final int DEFAULT_PAGE_SIZE = 20;
 
     private final FollowerRepository followerRepository;
     private final PostRepository postRepository;
@@ -52,18 +57,21 @@ public class FeedServiceImpl implements FeedService {
 
     @Override
     public List<Post> getUserFeed(Long userId) throws ResourceNotFoundException {
-        // 1. Check for user existence (SQL Server)
+        return getUserFeed(userId, 0, DEFAULT_PAGE_SIZE);
+    }
+
+    @Override
+    public List<Post> getUserFeed(Long userId, int page, int size) throws ResourceNotFoundException {
         userService.findUserById(userId);
 
-        String cacheKey = FEED_CACHE_KEY_PREFIX + userId;
+        String cacheKey = FEED_CACHE_KEY_PREFIX + userId + ":page:" + page;
 
-        // 2. Robust Cache Retrieval (Deserialize JSON String)
         String cachedData = stringRedisTemplate.opsForValue().get(cacheKey);
 
         if (cachedData != null) {
             try {
                 List<Post> cachedFeed = objectMapper.readValue(cachedData, new TypeReference<List<Post>>() {});
-                log.info("Feed for user {} retrieved from cache. Size: {}", userId, cachedFeed.size());
+                log.info("Feed for user {} (page {}) retrieved from cache. Size: {}", userId, page, cachedFeed.size());
                 return cachedFeed;
 
             } catch (Exception e) {
@@ -72,7 +80,6 @@ public class FeedServiceImpl implements FeedService {
             }
         }
 
-        // 3. Database Fetch (SQL Server & MongoDB)
         List<Follower> follows = followerRepository.findAllByFollowerId(userId);
 
         if (follows.isEmpty()) {
@@ -85,14 +92,16 @@ public class FeedServiceImpl implements FeedService {
                 .collect(Collectors.toSet());
         log.debug("User {} follows IDs: {}", userId, followeeIds);
 
-        List<Post> userFeed = postRepository.findByUserIdInOrderByTimestampDesc(followeeIds.stream().toList());
-        log.info("Feed for user {} fetched from DB. Size: {}", userId, userFeed.size());
+        Pageable pageable = PageRequest.of(page, size, Sort.by("timestamp").descending());
+        Page<Post> postPage = postRepository.findByUserIdIn(followeeIds.stream().toList(), pageable);
+        List<Post> userFeed = postPage.getContent();
 
-        // 4. Cache Update (Serialize to JSON String)
+        log.info("Feed for user {} fetched from DB. Page: {}, Size: {}", userId, page, userFeed.size());
+
         try {
             String feedJson = objectMapper.writeValueAsString(userFeed);
             stringRedisTemplate.opsForValue().set(cacheKey, feedJson, FEED_TTL);
-            log.info("Feed for user {} successfully cached with TTL {}.", userId, FEED_TTL);
+            log.info("Feed for user {} (page {}) successfully cached with TTL {}.", userId, page, FEED_TTL);
         } catch (JsonProcessingException e) {
             log.error("Failed to serialize feed for user {} for caching.", userId, e);
         } catch (Exception e) {
@@ -102,23 +111,24 @@ public class FeedServiceImpl implements FeedService {
         return userFeed;
     }
 
-    /**
-     * Retrieves the top N trending posts by fetching IDs from Redis and then
-     * fetching the full documents from MongoDB.
-     */
+    @Override
     public List<Post> getTrendingFeed() {
-        // 1. Fetch the top 50 Post IDs from the Redis Sorted Set (ZSet)
-        List<String> trendingIds = redisCacheService.getTrendingPosts(0, 49);
+        try {
+            List<String> trendingIds = redisCacheService.getTrendingPosts(0, 49);
 
-        if (trendingIds.isEmpty()) {
-            log.info("No posts found in the trending feed.");
+            if (trendingIds.isEmpty()) {
+                log.info("No posts found in the trending feed.");
+                return Collections.emptyList();
+            }
+
+            List<Post> trendingPosts = postRepository.findAllById(trendingIds);
+            log.info("Retrieved {} trending posts from MongoDB.", trendingPosts.size());
+
+            return trendingPosts;
+
+        } catch (Exception e) {
+            log.error("Error fetching trending feed: {}", e.getMessage(), e);
             return Collections.emptyList();
         }
-
-        // 2. Fetch the full Post documents from MongoDB using the list of IDs
-        List<Post> trendingPosts = postRepository.findAllById(trendingIds);
-        log.info("Retrieved {} trending posts from MongoDB.", trendingPosts.size());
-
-        return trendingPosts;
     }
 }

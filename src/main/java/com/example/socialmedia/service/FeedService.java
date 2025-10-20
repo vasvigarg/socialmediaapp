@@ -6,4 +6,6 @@ import java.util.List;
 
 public interface FeedService {
     List<Post> getUserFeed(Long userId) throws ResourceNotFoundException;
+    List<Post> getUserFeed(Long userId, int page, int size) throws ResourceNotFoundException;
+    List<Post> getTrendingFeed();
 }

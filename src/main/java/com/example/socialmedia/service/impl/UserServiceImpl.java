@@ -1,27 +1,39 @@
 package com.example.socialmedia.service.impl;
 
 import com.example.socialmedia.dto.UserCreationDto;
+import com.example.socialmedia.mapper.DtoMapper;
 import com.example.socialmedia.model.mssql.User;
 import com.example.socialmedia.model.mssql.Follower;
 import com.example.socialmedia.repository.mssql.UserRepository;
 import com.example.socialmedia.repository.mssql.FollowerRepository;
 import com.example.socialmedia.service.UserService;
+import com.example.socialmedia.service.CacheInvalidationService;
 import com.example.socialmedia.exception.ResourceNotFoundException;
 import com.example.socialmedia.exception.DataConflictException;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
-import java.time.LocalDateTime;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @Service
 public class UserServiceImpl implements UserService {
 
+    private static final Logger log = LoggerFactory.getLogger(UserServiceImpl.class);
+
     private final UserRepository userRepository;
     private final FollowerRepository followerRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final CacheInvalidationService cacheInvalidationService;
 
-    public UserServiceImpl(UserRepository userRepository, FollowerRepository followerRepository) {
+    public UserServiceImpl(UserRepository userRepository,
+                           FollowerRepository followerRepository,
+                           PasswordEncoder passwordEncoder,
+                           CacheInvalidationService cacheInvalidationService) {
         this.userRepository = userRepository;
         this.followerRepository = followerRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.cacheInvalidationService = cacheInvalidationService;
     }
 
     @Override
@@ -31,12 +43,10 @@ public class UserServiceImpl implements UserService {
             throw new DataConflictException("User with email " + userDto.getEmail() + " already exists.");
         }
 
-        User user = new User();
-        user.setName(userDto.getName());
-        user.setEmail(userDto.getEmail());
-        user.setPassword(userDto.getPassword());
-        user.setCreatedAt(LocalDateTime.now());
+        User user = DtoMapper.toUser(userDto);
+        user.setPassword(passwordEncoder.encode(userDto.getPassword()));
 
+        log.info("Creating new user with email: {}", userDto.getEmail());
         return userRepository.save(user);
     }
 
@@ -65,6 +75,10 @@ public class UserServiceImpl implements UserService {
         follow.setFolloweeId(followee.getId());
 
         followerRepository.save(follow);
+
+        cacheInvalidationService.invalidateUserFeed(followerId);
+        log.info("User {} followed user {}. Feed cache invalidated.", followerId, followeeId);
+
         return true;
     }
 
@@ -77,6 +91,11 @@ public class UserServiceImpl implements UserService {
         findUserById(followeeId);
 
         int deletedCount = followerRepository.deleteByFollowerIdAndFolloweeId(followerId, followeeId);
+
+        if (deletedCount > 0) {
+            cacheInvalidationService.invalidateUserFeed(followerId);
+            log.info("User {} unfollowed user {}. Feed cache invalidated.", followerId, followeeId);
+        }
 
         return deletedCount > 0;
     }

@@ -17,11 +17,6 @@ public class Post {
     private Instant timestamp = Instant.now();
     private int likeCount = 0;
     private int commentCount = 0;
-    private PostMetadata metadata;
-
-    @Data
-    public static class PostMetadata {
-        private String location;
-        private List<String> tags;
-    }
+    private String location;
+    private List<String> tags;
 }

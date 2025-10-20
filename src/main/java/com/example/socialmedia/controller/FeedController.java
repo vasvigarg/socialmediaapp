@@ -19,10 +19,19 @@ public class FeedController {
     }
 
     @GetMapping
-    public ResponseEntity<List<Post>> getUserFeed(@PathVariable Long userId)
+    public ResponseEntity<List<Post>> getUserFeed(
+            @PathVariable Long userId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size)
             throws ResourceNotFoundException {
 
-        List<Post> feed = feedService.getUserFeed(userId);
+        List<Post> feed = feedService.getUserFeed(userId, page, size);
         return new ResponseEntity<>(feed, HttpStatus.OK);
+    }
+
+    @GetMapping("/trending")
+    public ResponseEntity<List<Post>> getTrendingFeed() {
+        List<Post> trendingFeed = feedService.getTrendingFeed();
+        return new ResponseEntity<>(trendingFeed, HttpStatus.OK);
     }
 }
